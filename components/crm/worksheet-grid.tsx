@@ -103,11 +103,11 @@ export function WorksheetGrid<S extends SourceFieldLike, U extends UserFieldLike
           if (span.skip) return null
           const sheetValue = sheetIndex === null ? '' : sheetCells[sheetIndex]?.[column] ?? ''
           const value = lead ? String(lead.source_values[field.field_key] ?? sheetValue ?? '') : sheetValue
-          return <td key={`cell-${rowNumber}-${field.id}`} rowSpan={span.rowSpan} colSpan={span.colSpan}>
+          return <td key={`cell-${rowNumber}-${field.id}`} className="expand-cell" title={value || undefined} rowSpan={span.rowSpan} colSpan={span.colSpan}>
             {renderSourceCell ? renderSourceCell(lead, field, value, rowNumber) : value}
           </td>
         })}
-        {userFields.map((field) => <td key={`user-${rowNumber}-${field.id}`}>{renderUserCell(lead, field, rowNumber)}</td>)}
+        {userFields.map((field) => <td key={`user-${rowNumber}-${field.id}`} className="expand-cell">{renderUserCell(lead, field, rowNumber)}</td>)}
         {trailing.map((column, index) => <td key={`trailing-${rowNumber}-${index}`}>{column.forRow(lead, rowNumber)}</td>)}
       </tr>
     })}

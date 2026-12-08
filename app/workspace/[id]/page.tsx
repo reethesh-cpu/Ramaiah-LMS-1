@@ -172,13 +172,13 @@ export default function WorkspaceWorkbookPage() {
       && (field.owner_profile_id ? field.owner_profile_id === d.userId : field.owner_role_code === assignment.role_code))
     const draftKey = `${assignment?.id ?? lead.id}:${field.id}`
     const value = drafts[draftKey] ?? (savedValue == null ? '' : String(savedValue))
-    if (!editable || !assignment) return <span>{displayValue(savedValue)}</span>
+    if (!editable || !assignment) return <span title={displayValue(savedValue)}>{displayValue(savedValue)}</span>
     return <div style={{ minWidth: 145, position: 'relative' }}>
       {field.input_type === 'dropdown'
-        ? <select aria-label={`${field.label} for row ${rowNumber}`} value={value} disabled={busy === `${assignment.id}:${field.id}`} onChange={(event) => { setDrafts((current) => ({ ...current, [draftKey]: event.target.value })); void saveField(assignment, field, event.target.value) }}><option value="">Select…</option>{field.options.map((option) => <option value={option} key={option}>{option}</option>)}</select>
+        ? <select title={value || undefined} aria-label={`${field.label} for row ${rowNumber}`} value={value} disabled={busy === `${assignment.id}:${field.id}`} onChange={(event) => { setDrafts((current) => ({ ...current, [draftKey]: event.target.value })); void saveField(assignment, field, event.target.value) }}><option value="">Select…</option>{field.options.map((option) => <option value={option} key={option}>{option}</option>)}</select>
         : field.input_type === 'textarea'
-          ? <textarea aria-label={`${field.label} for row ${rowNumber}`} value={value} onChange={(event) => setDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} onBlur={(event) => void saveField(assignment, field, event.target.value)} rows={2} />
-          : <input aria-label={`${field.label} for row ${rowNumber}`} type={field.input_type === 'date' || field.input_type === 'number' ? field.input_type : 'text'} value={value} onChange={(event) => setDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} onBlur={(event) => void saveField(assignment, field, event.target.value)} />}
+          ? <textarea title={value || undefined} aria-label={`${field.label} for row ${rowNumber}`} value={value} onChange={(event) => setDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} onBlur={(event) => void saveField(assignment, field, event.target.value)} rows={2} />
+          : <input title={value || undefined} aria-label={`${field.label} for row ${rowNumber}`} type={field.input_type === 'date' || field.input_type === 'number' ? field.input_type : 'text'} value={value} onChange={(event) => setDrafts((current) => ({ ...current, [draftKey]: event.target.value }))} onBlur={(event) => void saveField(assignment, field, event.target.value)} />}
     </div>
   }
 

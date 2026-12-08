@@ -132,6 +132,25 @@ button { cursor: pointer; }
 .data-table input:disabled, .data-table select:disabled { background: #f7f4f5; color: #857c7f; }
 .data-table select { cursor: pointer; }
 .data-table textarea { resize: vertical; min-height: 32px; white-space: pre-wrap; }
+/* Long workbook values: the cell's title reveals the full text on hover, and
+   focusing an editor expands that cell so the whole value is visible. */
+.data-table td.expand-cell { position: relative; }
+.data-table td.expand-cell:hover { background: #fff5f6; }
+.data-table td.expand-cell:focus-within { z-index: 6; background: #fff; outline: 2px solid #c8102e; outline-offset: -2px; }
+.data-table td.expand-cell:focus-within input,
+.data-table td.expand-cell:focus-within select,
+.data-table td.expand-cell:focus-within textarea {
+  position: relative;
+  z-index: 7;
+  min-width: min(420px, 68vw) !important;
+  width: min(420px, 68vw) !important;
+  height: auto;
+  font-size: 13px;
+  background: #fff;
+  box-shadow: 0 10px 26px rgba(72, 24, 34, .16);
+}
+.data-table td.expand-cell:focus-within textarea { min-height: 132px; height: 132px; }
+.data-table td.expand-cell:focus-within > span { white-space: normal; overflow-wrap: anywhere; }
 .primary-button, .secondary-button, .quiet-button, .danger-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 0 14px; border: 1px solid transparent; border-radius: 9px; font-size: 12px; font-weight: 650; transition: background .15s ease, border-color .15s ease, transform .15s ease; }
 .primary-button { background: #c8102e; color: #fff; }
 .primary-button:hover { background: #a60d26; }
