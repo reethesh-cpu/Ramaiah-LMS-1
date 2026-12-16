@@ -10,7 +10,7 @@ type TrailingColumn<L> = { header: ReactNode; forRow: (lead: L | undefined, rowN
 export function WorksheetGrid<S extends SourceFieldLike, U extends UserFieldLike, L extends LeadLike>({
   sheetCells, sheetMerges, dataStartRow, columnCount, sourceFields, userFields, leads,
   visibleRowNumbers, leadingHeader, leadingForRow, trailingColumns, trailingHeader, trailingForRow,
-  renderSourceCell, renderUserCell,
+  renderSourceCell, renderUserCell, userHeaderFor,
 }: {
   sheetCells: string[][]
   sheetMerges: MergeRange[]
@@ -27,6 +27,7 @@ export function WorksheetGrid<S extends SourceFieldLike, U extends UserFieldLike
   trailingForRow?: (lead: L | undefined, rowNumber: number) => ReactNode
   renderSourceCell?: (lead: L | undefined, field: S, value: string, rowNumber: number) => ReactNode
   renderUserCell: (lead: L | undefined, field: U, rowNumber: number) => ReactNode
+  userHeaderFor?: (field: U) => ReactNode
 }) {
   const hasGrid = sheetCells.length > 0
   const headerCount = hasGrid ? Math.min(sheetCells.length, Math.max(0, dataStartRow - 1)) : 0
@@ -83,12 +84,12 @@ export function WorksheetGrid<S extends SourceFieldLike, U extends UserFieldLike
         const value = sheetCells[sheetRow]?.[column] ?? ''
         return <th key={`header-${sheetRow}-${field.id}`} className="header-group" rowSpan={span.rowSpan} colSpan={span.colSpan}>{value}</th>
       })}
-      {userFields.length > 0 && rowPositionIndex === 0 && <th className="header-group" colSpan={userFields.length} rowSpan={headerRowSpan}>Assigned input</th>}
+      {rowPositionIndex === 0 && userFields.map((field) => <th key={`user-header-${field.id}`} className="header-group" rowSpan={headerRowSpan}>{userHeaderFor ? userHeaderFor(field) : field.label}</th>)}
       {rowPositionIndex === 0 && trailing.map((column, index) => <th key={`trailing-header-${index}`} rowSpan={headerRowSpan}>{column.header}</th>)}
     </tr>) : <tr>
       <th>{leadingHeader}</th>
       {sourceFields.map((field) => <th key={`legacy-${field.id}`}>{field.label}</th>)}
-      {userFields.map((field) => <th key={`legacy-user-${field.id}`}>{field.label}</th>)}
+      {userFields.map((field) => <th key={`legacy-user-${field.id}`}>{userHeaderFor ? userHeaderFor(field) : field.label}</th>)}
       {trailing.map((column, index) => <th key={`legacy-trailing-${index}`}>{column.header}</th>)}
     </tr>}
     {dataRowsToRender.map(({ sheetIndex, rowNumber }) => {

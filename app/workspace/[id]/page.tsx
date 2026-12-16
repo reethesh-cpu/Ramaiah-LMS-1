@@ -225,6 +225,7 @@ export default function WorkspaceWorkbookPage() {
         ]}
         renderSourceCell={(_lead, _field, value) => <span>{displayValue(value)}</span>}
         renderUserCell={renderWorkspaceUserCell}
+        userHeaderFor={(field) => `${ownerLabelFor(field)} · ${field.label}`}
       />
     </tbody></table></div>
   }
