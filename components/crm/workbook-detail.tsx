@@ -31,23 +31,44 @@ async function loadFields(workbookId: string, templateId: string | null) {
   return supabase.from('template_fields').select('id,field_key,label,field_kind,header_path,column_index,owner_role_code,owner_profile_id,input_type,options,is_required,sort_order,workbook_id,template_id').or(orFilter).order('sort_order')
 }
 
+const QUERY_CHUNK = 200
+
+async function loadAllLeads(workbookId: string): Promise<Lead[]> {
+  const rows: Lead[] = []
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await supabase.from('lead_records').select('id,workbook_id,row_number,source_values').eq('workbook_id', workbookId).order('row_number').range(from, from + 999)
+    if (error) throw new Error('Workbook details could not be loaded.')
+    const page = (data ?? []) as Lead[]
+    rows.push(...page)
+    if (page.length < 1000) break
+  }
+  return rows
+}
+
+async function loadAssignmentsForLeads(leadIds: string[]): Promise<Assignment[]> {
+  const rows: Assignment[] = []
+  for (let i = 0; i < leadIds.length; i += QUERY_CHUNK) {
+    const chunk = leadIds.slice(i, i + QUERY_CHUNK)
+    const { data, error } = await supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,assigned_at,completed_at,assignment_field_values(field_id,value,updated_at)').in('lead_id', chunk).order('assigned_at', { ascending: false })
+    if (error) throw new Error('Assignment details could not be loaded.')
+    rows.push(...((data ?? []) as unknown as Assignment[]))
+  }
+  return rows
+}
+
 async function loadWorkbook(id: string): Promise<DetailData> {
   const { data: workbook, error: workbookError } = await supabase.from('workbooks').select('id,name,status,is_prioritized,header_rows,data_start_row,sheet_cells,sheet_merges,column_count,category_id,template_id,created_at,categories(name),templates(name)').eq('id', id).maybeSingle()
   if (workbookError || !workbook) throw new Error('Workbook could not be loaded.')
-  const [leadResult, fieldResult, peopleResult, roleResult, stepResult] = await Promise.all([
-    supabase.from('lead_records').select('id,workbook_id,row_number,source_values').eq('workbook_id', id).order('row_number').range(0, 4999),
+  const [leads, fieldResult, peopleResult, roleResult, stepResult] = await Promise.all([
+    loadAllLeads(id),
     loadFields(id, workbook.template_id ?? null),
     supabase.from('profiles').select('id,full_name,email,role_code,is_active').order('full_name'),
     supabase.from('role_definitions').select('role_code,label'),
     supabase.from('workbook_reporting_steps').select('role_code,step_order').eq('workbook_id', id).order('step_order'),
   ])
-  if (leadResult.error || fieldResult.error || peopleResult.error || roleResult.error) throw new Error('Workbook details could not be loaded.')
-  const leads = (leadResult.data ?? []) as Lead[]
-  const { data: assignments, error: assignmentError } = leads.length
-    ? await supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,assigned_at,completed_at,assignment_field_values(field_id,value,updated_at)').in('lead_id', leads.map((lead) => lead.id)).order('assigned_at', { ascending: false }).range(0, 49999)
-    : { data: [], error: null }
-  if (assignmentError) throw new Error('Assignment details could not be loaded.')
-  return { workbook: workbook as unknown as Workbook, leads, fields: (fieldResult.data ?? []) as Field[], people: (peopleResult.data ?? []) as Person[], assignments: (assignments ?? []) as unknown as Assignment[], roles: roleResult.data ?? [], steps: stepResult.error ? [] : (stepResult.data ?? []) as Step[] }
+  if (fieldResult.error || peopleResult.error || roleResult.error) throw new Error('Workbook details could not be loaded.')
+  const assignments = leads.length ? await loadAssignmentsForLeads(leads.map((lead) => lead.id)) : []
+  return { workbook: workbook as unknown as Workbook, leads, fields: (fieldResult.data ?? []) as Field[], people: (peopleResult.data ?? []) as Person[], assignments, roles: roleResult.data ?? [], steps: stepResult.error ? [] : (stepResult.data ?? []) as Step[] }
 }
 
 export function WorkbookDetail({ workbookId }: { workbookId: string }) {

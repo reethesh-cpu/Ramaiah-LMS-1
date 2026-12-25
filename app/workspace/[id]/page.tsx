@@ -27,6 +27,31 @@ async function loadFields(workbookId: string, templateId: string | null) {
   return supabase.from('template_fields').select('id,template_id,field_key,label,field_kind,header_path,column_index,owner_role_code,owner_profile_id,input_type,options,is_required,sort_order,workbook_id').or(orFilter).order('sort_order')
 }
 
+const QUERY_CHUNK = 200
+
+async function loadAllLeads(workbookId: string): Promise<Lead[]> {
+  const rows: Lead[] = []
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await supabase.from('lead_records').select('id,row_number,source_values').eq('workbook_id', workbookId).order('row_number').range(from, from + 999)
+    if (error) throw new Error('This workbook could not be loaded.')
+    const page = (data ?? []) as Lead[]
+    rows.push(...page)
+    if (page.length < 1000) break
+  }
+  return rows
+}
+
+async function loadAssignmentsForLeads(leadIds: string[]): Promise<Assignment[]> {
+  const rows: Assignment[] = []
+  for (let i = 0; i < leadIds.length; i += QUERY_CHUNK) {
+    const chunk = leadIds.slice(i, i + QUERY_CHUNK)
+    const { data, error } = await supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,assigned_at,completed_at,assignment_field_values(field_id,value,updated_at)').in('lead_id', chunk).order('assigned_at', { ascending: false })
+    if (error) throw new Error('Assignments for this workbook could not be loaded.')
+    rows.push(...((data ?? []) as unknown as Assignment[]))
+  }
+  return rows
+}
+
 async function loadDetail(workbookId: string): Promise<DetailData> {
   const { data: { user }, error: authError } = await supabase.auth.getUser()
   if (authError || !user) throw new Error('Sign in again to load this workbook.')
@@ -38,16 +63,12 @@ async function loadDetail(workbookId: string): Promise<DetailData> {
   ])
   if (profileResult.error || !profileResult.data || rolesResult.error || peopleResult.error || workbookResult.error || !workbookResult.data) throw new Error('This workbook is not available to you.')
   const workbook = workbookResult.data as unknown as Workbook
-  const [fieldsResult, leadsResult] = await Promise.all([
+  const [fieldsResult, leads] = await Promise.all([
     loadFields(workbookId, workbook.template_id ?? null),
-    supabase.from('lead_records').select('id,row_number,source_values').eq('workbook_id', workbookId).order('row_number').range(0, 4999),
+    loadAllLeads(workbookId),
   ])
-  if (fieldsResult.error || leadsResult.error) throw new Error('This workbook could not be loaded.')
-  const leads = (leadsResult.data ?? []) as Lead[]
-  const { data: assignments, error: assignmentError } = leads.length
-    ? await supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,assigned_at,completed_at,assignment_field_values(field_id,value,updated_at)').in('lead_id', leads.map((lead) => lead.id)).order('assigned_at', { ascending: false }).range(0, 49999)
-    : { data: [], error: null }
-  if (assignmentError) throw new Error('Assignments for this workbook could not be loaded.')
+  if (fieldsResult.error) throw new Error('This workbook could not be loaded.')
+  const assignments = leads.length ? await loadAssignmentsForLeads(leads.map((lead) => lead.id)) : []
   return {
     userId: user.id,
     profile: profileResult.data as Person,
@@ -56,7 +77,7 @@ async function loadDetail(workbookId: string): Promise<DetailData> {
     fields: (fieldsResult.data ?? []) as Field[],
     workbook,
     leads,
-    assignments: (assignments ?? []) as unknown as Assignment[],
+    assignments,
   }
 }
 
