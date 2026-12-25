@@ -66,18 +66,30 @@ export async function POST(request: Request) {
   if (wbError || !workbook) return NextResponse.json({ error: 'The workbook could not be found.' }, { status: 404 })
 
   // Fetch all lead IDs for this workbook, then get distinct assignees.
-  const { data: leads } = await admin
-    .from('lead_records').select('id').eq('workbook_id', workbookId).range(0, 4999)
+  // Chunk both reads: PostgREST caps rows and rejects very large `in(...)` filters.
+  const leadIds: string[] = []
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data: page, error: leadError } = await admin
+      .from('lead_records').select('id').eq('workbook_id', workbookId).range(from, from + 999)
+    if (leadError) return NextResponse.json({ error: 'Workbook leads could not be loaded.' }, { status: 500 })
+    const rows = page ?? []
+    for (const row of rows) leadIds.push(row.id)
+    if (rows.length < 1000) break
+  }
 
-  if (!leads?.length) return NextResponse.json({ error: 'This workbook has no leads to notify about.' }, { status: 400 })
+  if (!leadIds.length) return NextResponse.json({ error: 'This workbook has no leads to notify about.' }, { status: 400 })
 
-  const leadIds = leads.map((l) => l.id)
-  const { data: rawAssignments, error: raError } = await admin
-    .from('lead_assignments').select('assigned_to').in('lead_id', leadIds)
+  const assigneeIdSet = new Set<string>()
+  for (let i = 0; i < leadIds.length; i += CHUNK) {
+    const { data: rawAssignments, error: raError } = await admin
+      .from('lead_assignments').select('assigned_to').in('lead_id', leadIds.slice(i, i + CHUNK))
+    if (raError) return NextResponse.json({ error: 'Assignments could not be loaded.' }, { status: 500 })
+    for (const assignment of rawAssignments ?? []) {
+      if (assignment.assigned_to) assigneeIdSet.add(assignment.assigned_to)
+    }
+  }
 
-  if (raError) return NextResponse.json({ error: 'Assignments could not be loaded.' }, { status: 500 })
-
-  let assigneeIds = [...new Set((rawAssignments ?? []).map((a) => a.assigned_to).filter(Boolean))]
+  let assigneeIds = [...assigneeIdSet]
   if (!assigneeIds.length) return NextResponse.json({ error: 'No team members are assigned to this workbook yet.' }, { status: 400 })
 
   // If a specific recipient was requested, filter to just that person.
