@@ -29,12 +29,21 @@ export async function GET(request: Request) {
 
   try {
     const { refreshToken, gmailAddress } = await exchangeCodeForTokens(code, redirectUri)
-    const { error: updateError } = await supabase
+    let { error: updateError } = await supabase
       .from('profiles')
       .update({ gmail_refresh_token: refreshToken, gmail_connected_email: gmailAddress })
       .eq('id', user.id)
 
-    if (updateError) throw new Error('Could not save the Gmail connection to your profile.')
+    // Backward-compatible: live DB may not have gmail_connected_email yet (migration 08).
+    if (updateError && /gmail_connected_email/.test(updateError.message)) {
+      const retry = await supabase
+        .from('profiles')
+        .update({ gmail_refresh_token: refreshToken })
+        .eq('id', user.id)
+      updateError = retry.error
+    }
+
+    if (updateError) throw new Error(`Could not save the Gmail connection to your profile. ${updateError.message}`)
 
     return NextResponse.redirect(new URL(`${settingsPath}?gmail_connected=1`, url.origin))
   } catch (err) {
