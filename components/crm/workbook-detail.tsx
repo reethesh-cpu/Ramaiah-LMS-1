@@ -37,7 +37,7 @@ async function loadAllLeads(workbookId: string): Promise<Lead[]> {
   const rows: Lead[] = []
   for (let from = 0; from < 20000; from += 1000) {
     const { data, error } = await supabase.from('lead_records').select('id,workbook_id,row_number,source_values').eq('workbook_id', workbookId).order('row_number').range(from, from + 999)
-    if (error) throw new Error('Workbook details could not be loaded.')
+    if (error) throw new Error(error.message || 'Workbook details could not be loaded.')
     const page = (data ?? []) as Lead[]
     rows.push(...page)
     if (page.length < 1000) break
@@ -50,7 +50,7 @@ async function loadAssignmentsForLeads(leadIds: string[]): Promise<Assignment[]>
   for (let i = 0; i < leadIds.length; i += QUERY_CHUNK) {
     const chunk = leadIds.slice(i, i + QUERY_CHUNK)
     const { data, error } = await supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,assigned_at,completed_at,assignment_field_values(field_id,value,updated_at)').in('lead_id', chunk).order('assigned_at', { ascending: false })
-    if (error) throw new Error('Assignment details could not be loaded.')
+    if (error) throw new Error(error.message || 'Assignment details could not be loaded.')
     rows.push(...((data ?? []) as unknown as Assignment[]))
   }
   return rows
@@ -85,6 +85,8 @@ export function WorkbookDetail({ workbookId }: { workbookId: string }) {
   const [notifyPending, setNotifyPending] = useState(false)
   const [notice, setNotice] = useState('')
   const [formError, setFormError] = useState('')
+  const [rowFrom, setRowFrom] = useState('')
+  const [rowTo, setRowTo] = useState('')
   const [openAssigneeLead, setOpenAssigneeLead] = useState<string | null>(null)
   const [assigneeMenu, setAssigneeMenu] = useState<{ top: number; left: number; above: boolean } | null>(null)
   const workbook = data?.workbook
@@ -269,6 +271,37 @@ export function WorkbookDetail({ workbookId }: { workbookId: string }) {
     setPending(false)
   }
 
+  function selectRowRange() {
+    const from = Number(rowFrom)
+    const to = Number(rowTo)
+    if (!Number.isFinite(from) || !Number.isFinite(to) || !rowFrom || !rowTo) { setFormError('Enter a valid row range.'); return }
+    const start = Math.min(from, to)
+    const end = Math.max(from, to)
+    const ids = (data?.leads ?? []).filter((lead) => lead.row_number >= start && lead.row_number <= end).map((lead) => lead.id)
+    if (!ids.length) { setFormError(`No rows found between ${start} and ${end}.`); return }
+    setFormError(''); setNotice(`${ids.length} row${ids.length === 1 ? '' : 's'} selected (${start}–${end}).`)
+    setSelectedLeadIds(ids)
+  }
+
+  async function deleteSelectedRows() {
+    if (!workbook || !selectedLeadIds.length) return
+    if (!window.confirm(`Delete ${selectedLeadIds.length} selected row${selectedLeadIds.length === 1 ? '' : 's'} from "${workbook.name}"? This removes the records and their assignments.`)) return
+    setPending(true); setFormError(''); setNotice('')
+    const response = await fetch(`/api/workbooks/${workbook.id}/rows`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lead_ids: selectedLeadIds }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) setFormError(result.error ?? 'Selected rows could not be deleted.')
+    else {
+      setNotice(`${result.deleted ?? selectedLeadIds.length} row${(result.deleted ?? selectedLeadIds.length) === 1 ? '' : 's'} deleted.`)
+      setSelectedLeadIds([])
+      await mutate()
+    }
+    setPending(false)
+  }
+
   function downloadWorkbook() {
     if (!data || !workbook) return
     const rows = data.leads.map((lead) => {
@@ -348,6 +381,16 @@ export function WorkbookDetail({ workbookId }: { workbookId: string }) {
       {assigneeIds.length ? <div className="notice" style={{ margin: '12px 16px 16px' }}><Send /> <span><strong>Hand-off chain:</strong> {assigneeIds.map((id, index) => { const person = personById.get(id); const roleCode = person?.role_code ?? ''; return <span key={id}>{index > 0 ? ' → ' : ''}{person?.full_name ?? 'Team member'} ({roleLabels.get(roleCode) ?? roleCode} · {flowStepByRole.has(roleCode) ? `level ${flowStepByRole.get(roleCode)}` : 'level added on save'})</span> })}</span></div> : null}
     </section>
     <section className="card section-card"><div className="section-head"><div><h2>Lead records</h2><p>Rows above the chosen data-start row are shown as red headings; that row onward is data. Head office can edit both source and user columns here; imported source data stays read-only for assignees. Editing a user column saves it against its owner and assigns that person to the row if needed.</p></div><span className="status-pill">{data.leads.length.toLocaleString()} rows</span></div>
+      <div className="toolbar-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="form-hint">Row range</span>
+          <input aria-label="Row range from" placeholder="From" value={rowFrom} onChange={(event) => setRowFrom(event.target.value)} style={{ width: 88 }} />
+          <input aria-label="Row range to" placeholder="To" value={rowTo} onChange={(event) => setRowTo(event.target.value)} style={{ width: 88 }} />
+          <button type="button" className="secondary-button" onClick={selectRowRange} disabled={!data.leads.length}>Select range</button>
+          <span className="form-hint">{selectedLeadIds.length ? `${selectedLeadIds.length} selected` : 'No rows selected'}</span>
+        </div>
+        <button type="button" className="danger-button" onClick={() => void deleteSelectedRows()} disabled={pending || !selectedLeadIds.length}><Trash2 /> Delete selected rows</button>
+      </div>
       {!data.leads.length ? <div className="empty-state"><h3>This workbook has no records</h3><p>Upload a CSV or Excel file to populate the workbook.</p></div> : <div className="table-wrap"><table className="data-table"><tbody><WorksheetGrid sheetCells={workbook.sheet_cells ?? []} sheetMerges={workbook.sheet_merges ?? []} dataStartRow={workbook.sheet_cells?.length ? (workbook.data_start_row ?? 1) : 1} columnCount={workbook.column_count ?? workbook.sheet_cells?.[0]?.length ?? 0} sourceFields={sourceFields} userFields={userFields} leads={data.leads} leadingHeader={<input type="checkbox" aria-label="Select all leads" checked={allSelected} onChange={() => setSelectedLeadIds(allSelected ? [] : data.leads.map((lead) => lead.id))} />} leadingForRow={(lead, rowNumber) => <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" aria-label={`Select lead row ${rowNumber}`} checked={Boolean(lead && selectedLeadIds.includes(lead.id))} onChange={() => { if (lead) toggleLead(lead.id) }} /><strong>{rowNumber}</strong></span>} trailingHeader="Assigned team" trailingForRow={renderAssignedTeam} renderSourceCell={(lead, field, value, rowNumber) => lead ? <input aria-label={`Row ${rowNumber} ${field.label}`} title={drafts[`${lead.id}:${field.field_key}`] ?? value} value={drafts[`${lead.id}:${field.field_key}`] ?? value} type={field.input_type === 'date' ? 'date' : field.input_type === 'number' ? 'number' : 'text'} onChange={(event) => setDrafts((current) => ({ ...current, [`${lead.id}:${field.field_key}`]: event.target.value }))} onBlur={() => void saveSourceValue(lead, field)} style={{ minWidth: 70, fontSize: 12 }} /> : value} renderUserCell={renderWorkbookUserCell} userHeaderFor={(field) => `${ownerLabelFor(field)} · ${field.label}`} /></tbody></table></div>}
     </section>
     {data.assignments.some((assignment) => assignment.assignment_field_values?.length) && <section className="card section-card"><div className="section-head"><div><h2>Team updates</h2><p>Role-specific values are visible according to the reporting hierarchy.</p></div></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Lead row</th><th>Team member</th><th>Role</th><th>Flow level</th><th>Status</th><th>Submitted fields</th><th>Last update</th></tr></thead><tbody>{data.assignments.filter((assignment) => assignment.assignment_field_values?.length).map((assignment) => <tr key={assignment.id}><td>{data.leads.find((lead) => lead.id === assignment.lead_id)?.row_number ?? '—'}</td><td>{personById.get(assignment.assigned_to)?.full_name ?? 'Team member'}</td><td>{roleLabels.get(assignment.role_code) ?? assignment.role_code}</td><td>{levelLabelFor(assignment.role_code)}</td><td>{assignment.status}</td><td>{assignment.assignment_field_values.map((value) => { const field = data.fields.find((item) => item.id === value.field_id); return field ? `${ownerLabelFor(field)} · ${field.label}: ${String(value.value ?? '')}` : '' }).filter(Boolean).join(' · ')}</td><td>{new Date(assignment.assignment_field_values[0].updated_at).toLocaleString()}</td></tr>)}</tbody></table></div></section>}

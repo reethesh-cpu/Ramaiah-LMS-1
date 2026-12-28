@@ -33,7 +33,7 @@ async function loadAllLeads(workbookId: string): Promise<Lead[]> {
   const rows: Lead[] = []
   for (let from = 0; from < 20000; from += 1000) {
     const { data, error } = await supabase.from('lead_records').select('id,row_number,source_values').eq('workbook_id', workbookId).order('row_number').range(from, from + 999)
-    if (error) throw new Error('This workbook could not be loaded.')
+    if (error) throw new Error(error.message || 'This workbook could not be loaded.')
     const page = (data ?? []) as Lead[]
     rows.push(...page)
     if (page.length < 1000) break
@@ -46,7 +46,7 @@ async function loadAssignmentsForLeads(leadIds: string[]): Promise<Assignment[]>
   for (let i = 0; i < leadIds.length; i += QUERY_CHUNK) {
     const chunk = leadIds.slice(i, i + QUERY_CHUNK)
     const { data, error } = await supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,assigned_at,completed_at,assignment_field_values(field_id,value,updated_at)').in('lead_id', chunk).order('assigned_at', { ascending: false })
-    if (error) throw new Error('Assignments for this workbook could not be loaded.')
+    if (error) throw new Error(error.message || 'Assignments for this workbook could not be loaded.')
     rows.push(...((data ?? []) as unknown as Assignment[]))
   }
   return rows

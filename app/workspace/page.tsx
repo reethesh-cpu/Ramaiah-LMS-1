@@ -22,7 +22,10 @@ async function loadList(): Promise<ListData> {
     supabase.from('templates').select('id,name'),
     supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,lead_records!inner(id,workbook_id,workbooks!inner(id,name,status,is_prioritized,created_at,template_id))').order('assigned_at', { ascending: false }).range(0, 19999),
   ])
-  if (profileResult.error || !profileResult.data || rolesResult.error || templatesResult.error || assignmentResult.error) throw new Error('Your workbooks could not be loaded.')
+  if (profileResult.error || !profileResult.data || rolesResult.error || templatesResult.error || assignmentResult.error) {
+    const err = profileResult.error || rolesResult.error || templatesResult.error || assignmentResult.error
+    throw new Error(err?.message || 'Your workbooks could not be loaded.')
+  }
   return {
     userId: user.id,
     profile: profileResult.data as Person,
