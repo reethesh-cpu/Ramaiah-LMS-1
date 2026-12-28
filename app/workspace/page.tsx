@@ -16,22 +16,67 @@ const supabase = createClient()
 async function loadList(): Promise<ListData> {
   const { data: { user }, error: authError } = await supabase.auth.getUser()
   if (authError || !user) throw new Error('Sign in again to load your workbooks.')
-  const [profileResult, rolesResult, templatesResult, assignmentResult] = await Promise.all([
+  const [profileResult, rolesResult, templatesResult] = await Promise.all([
     supabase.from('profiles').select('id,full_name,role_code').eq('id', user.id).single(),
     supabase.from('role_definitions').select('role_code,label'),
     supabase.from('templates').select('id,name'),
-    supabase.from('lead_assignments').select('id,lead_id,assigned_to,role_code,status,lead_records!inner(id,workbook_id,workbooks!inner(id,name,status,is_prioritized,created_at,template_id))').order('assigned_at', { ascending: false }).range(0, 19999),
   ])
-  if (profileResult.error || !profileResult.data || rolesResult.error || templatesResult.error || assignmentResult.error) {
-    const err = profileResult.error || rolesResult.error || templatesResult.error || assignmentResult.error
+  if (profileResult.error || !profileResult.data || rolesResult.error || templatesResult.error) {
+    const err = profileResult.error || rolesResult.error || templatesResult.error
     throw new Error(err?.message || 'Your workbooks could not be loaded.')
   }
+
+  // Page through assignments to avoid one huge nested request that can time out under RLS.
+  const assignments: Assignment[] = []
+  const workbookIds = new Set<string>()
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await supabase
+      .from('lead_assignments')
+      .select('id,lead_id,assigned_to,role_code,status,lead_records!inner(id,workbook_id)')
+      .order('assigned_at', { ascending: false })
+      .range(from, from + 999)
+    if (error) throw new Error(error.message || 'Your workbooks could not be loaded.')
+    const page = (data ?? []) as Array<{ id: string; lead_id: string; assigned_to: string; role_code: string; status: 'assigned' | 'completed'; lead_records: { id: string; workbook_id: string } | Array<{ id: string; workbook_id: string }> }>
+    for (const row of page) {
+      const lr = Array.isArray(row.lead_records) ? row.lead_records[0] : row.lead_records
+      if (!lr?.workbook_id) continue
+      workbookIds.add(lr.workbook_id)
+      assignments.push({
+        id: row.id,
+        lead_id: row.lead_id,
+        assigned_to: row.assigned_to,
+        role_code: row.role_code,
+        status: row.status,
+        lead_records: { id: lr.id, workbook_id: lr.workbook_id, workbooks: { id: lr.workbook_id, name: '', status: 'active', is_prioritized: false, created_at: '', template_id: '' } },
+      })
+    }
+    if (page.length < 1000) break
+  }
+
+  const workbookMap = new Map<string, WorkbookRef>()
+  const ids = [...workbookIds]
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase
+      .from('workbooks')
+      .select('id,name,status,is_prioritized,created_at,template_id')
+      .in('id', ids.slice(i, i + 200))
+    if (error) throw new Error(error.message || 'Your workbooks could not be loaded.')
+    for (const workbook of (data ?? []) as WorkbookRef[]) workbookMap.set(workbook.id, workbook)
+  }
+
+  const visibleAssignments = assignments.filter((assignment) => {
+    const workbook = workbookMap.get(assignment.lead_records.workbook_id)
+    if (!workbook) return false
+    assignment.lead_records.workbooks = workbook
+    return true
+  })
+
   return {
     userId: user.id,
     profile: profileResult.data as Person,
     roles: rolesResult.data ?? [],
     templates: (templatesResult.data ?? []) as Array<{ id: string; name: string }>,
-    assignments: (assignmentResult.data ?? []) as unknown as Assignment[],
+    assignments: visibleAssignments,
   }
 }
 
